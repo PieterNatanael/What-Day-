@@ -7,34 +7,112 @@
 
 import SwiftUI
 
-// Main view displaying the date picker and resulting day of the week
+// MARK: - Look settings
 
+// Color themes the user can pick in Settings
+enum AppTheme: String, CaseIterable, Identifiable {
+    case blue, sunset, forest, lavender, graphite
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .blue: return "Blue"
+        case .sunset: return "Sunset"
+        case .forest: return "Forest"
+        case .lavender: return "Lavender"
+        case .graphite: return "Graphite"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .blue: return .blue
+        case .sunset: return .orange
+        case .forest: return .green
+        case .lavender: return .purple
+        case .graphite: return .gray
+        }
+    }
+}
+
+// Keys for values saved on the device
+enum SettingsKey {
+    static let theme = "theme"
+    static let monthFirst = "monthFirst"
+}
+
+// MARK: - Main view
+
+// Main view displaying the date pickers and resulting day of the week
 struct ContentView: View {
-    @State private var selectedYear = Calendar.current.component(.year, from: Date())
-    @State private var selectedMonth = Calendar.current.component(.month, from: Date())
-    @State private var selectedDay = Calendar.current.component(.day, from: Date())
-    @State private var showAdsAndAppFunctionality = false
+    // Always use the Gregorian calendar: the pickers show Gregorian years (1800–2300),
+    // so a device set to e.g. the Buddhist or Japanese calendar must not change the answer.
+    private static let calendar = Calendar(identifier: .gregorian)
+
+    private static func makeDateFormatter(_ format: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.dateFormat = format
+        return formatter
+    }
+    private static let dayFirstFormatter = makeDateFormatter("dd-MM-yyyy EEEE")
+    private static let monthFirstFormatter = makeDateFormatter("MM-dd-yyyy EEEE")
+
+    // Formats the distance from today, e.g. "26 days" or "2 years, 3 months".
+    private static let distanceFormatter: DateComponentsFormatter = {
+        let formatter = DateComponentsFormatter()
+        var calendar = ContentView.calendar
+        calendar.locale = Locale.current
+        formatter.calendar = calendar
+        formatter.allowedUnits = [.year, .month, .day]
+        formatter.unitsStyle = .full
+        formatter.maximumUnitCount = 2
+        return formatter
+    }()
+
+    private static let backgroundColor = Color(UIColor(red: 54/255, green: 57/255, blue: 63/255, alpha: 1))
+
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.blue.rawValue
+    @AppStorage(SettingsKey.monthFirst) private var monthFirst = false
+
+    @State private var selectedYear = ContentView.calendar.component(.year, from: Date())
+    @State private var selectedMonth = ContentView.calendar.component(.month, from: Date())
+    @State private var selectedDay = ContentView.calendar.component(.day, from: Date())
+    @State private var showSettings = false
+
+    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .blue }
+
+    // Changing the month or year keeps the day valid (e.g. 31 → 28 when switching to February),
+    // so the app never rolls an impossible date like 31 Feb over into March.
+    private var monthBinding: Binding<Int> {
+        Binding(get: { selectedMonth }, set: { selectedMonth = $0; clampDay() })
+    }
+
+    private var yearBinding: Binding<Int> {
+        Binding(get: { selectedYear }, set: { selectedYear = $0; clampDay() })
+    }
+
+    private func clampDay() {
+        selectedDay = min(selectedDay, daysInMonth(year: selectedYear, month: selectedMonth))
+    }
+
+    private var selectedDate: Date? {
+        ContentView.calendar.date(from: DateComponents(year: selectedYear, month: selectedMonth, day: selectedDay))
+    }
+
+    private var isShowingToday: Bool {
+        guard let date = selectedDate else { return false }
+        return ContentView.calendar.isDateInToday(date)
+    }
 
     var body: some View {
         ZStack {
-            // Background color
-            Color(UIColor(red: 54/255, green: 57/255, blue: 63/255, alpha: 1))
+            ContentView.backgroundColor
                 .ignoresSafeArea()
 
             VStack {
-                // Info button
-                HStack {
-                    Spacer()
-                    Button(action: {
-                        showAdsAndAppFunctionality = true
-                    }) {
-                        Image(systemName: "questionmark.circle.fill")
-                            .font(.system(size: 30))
-                            .foregroundColor(.white)
-                            .padding()
-                            .shadow(color: Color.black.opacity(0.6), radius: 5, x: 0, y: 2)
-                    }
-                }
+                topBar
 
                 Spacer()
 
@@ -45,95 +123,161 @@ struct ContentView: View {
                     .foregroundColor(.white)
                     .padding()
 
-                // Date pickers
-                HStack {
-                    // Day picker
-                    Picker("Day", selection: $selectedDay) {
-                        ForEach(1...daysInMonth(year: selectedYear, month: selectedMonth), id: \.self) { day in
-                            Text(String(format: "%02d", day))
-                                .foregroundColor(.white)
-                                .tag(day)
-                        }
-                    }
-                    .pickerStyle(WheelPickerStyle())
-                    .frame(width: 60)
-                    .background(Color.black)
-                    .cornerRadius(10)
-
-                    // Month picker
-                    Picker("Month", selection: $selectedMonth) {
-                        ForEach(1...12, id: \.self) { month in
-                            Text(String(format: "%02d", month))
-                                .foregroundColor(.white)
-                                .tag(month)
-                        }
-                    }
-                    .pickerStyle(WheelPickerStyle())
-                    .frame(width: 80)
-                    .background(Color.black)
-                    .cornerRadius(10)
-
-                    // Year picker
-                    Picker("Year", selection: $selectedYear) {
-                        ForEach(1800...2300, id: \.self) { year in
-                            Text(yearFormatted(year: year))
-                                .foregroundColor(.white)
-                                .tag(year)
-                        }
-                    }
-                    .pickerStyle(WheelPickerStyle())
-                    .frame(width: 100)
-                    .background(Color.black)
-                    .cornerRadius(10)
-                }
-                .padding()
-
-                // Display selected date
-                Text(getFormattedDate(year: selectedYear, month: selectedMonth, day: selectedDay))
-                    .font(.title.bold())
-                    .foregroundColor(.white)
+                datePickers
                     .padding()
+
+                // Selected date and its day of the week
+                Text(formattedDate())
+                    .font(.title.bold())
+                    .foregroundColor(theme == .graphite ? .white : theme.color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal)
+
+                // How far the date is from today
+                Text(distanceFromToday())
+                    .font(.title3)
+                    .foregroundColor(Color.white.opacity(0.7))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal)
 
                 Spacer()
             }
-            .sheet(isPresented: $showAdsAndAppFunctionality) {
-                ShowExplainView(onConfirm: {
-                    showAdsAndAppFunctionality = false
-                })
-            }
             .padding()
-            .background(Color(UIColor(red: 54/255, green: 57/255, blue: 63/255, alpha: 1)))
-            .edgesIgnoringSafeArea(.all)
+        }
+        .accentColor(theme.color)
+        .sheet(isPresented: $showSettings) {
+            SettingsView(onClose: { showSettings = false })
         }
     }
 
-    // Format the year as a string
-    func yearFormatted(year: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .none
-        return formatter.string(from: NSNumber(value: year)) ?? "\(year)"
+    // Today button on the left, Settings button on the right
+    private var topBar: some View {
+        HStack {
+            Button(action: goToToday) {
+                Text("Today")
+                    .font(.headline)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(theme.color))
+            }
+            .opacity(isShowingToday ? 0.35 : 1)
+            .disabled(isShowingToday)
+            .accessibilityLabel("Go to today")
+
+            Spacer()
+
+            Button(action: { showSettings = true }) {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 28))
+                    .foregroundColor(.white)
+                    .shadow(color: Color.black.opacity(0.6), radius: 5, x: 0, y: 2)
+            }
+            .accessibilityLabel("Settings")
+        }
+        .padding(.horizontal)
+    }
+
+    // Date pickers for day, month, and year selection, in the order chosen in Settings
+    private var datePickers: some View {
+        HStack {
+            if monthFirst {
+                monthPicker
+                dayPicker
+            } else {
+                dayPicker
+                monthPicker
+            }
+            yearPicker
+        }
+    }
+
+    private var dayPicker: some View {
+        Picker("Day", selection: $selectedDay) {
+            ForEach(1...daysInMonth(year: selectedYear, month: selectedMonth), id: \.self) { day in
+                Text(String(format: "%02d", day))
+                    .foregroundColor(.white)
+                    .tag(day)
+            }
+        }
+        .pickerStyle(WheelPickerStyle())
+        .frame(width: 60)
+        .clipped()
+        .background(Color.black)
+        .cornerRadius(10)
+    }
+
+    private var monthPicker: some View {
+        Picker("Month", selection: monthBinding) {
+            ForEach(1...12, id: \.self) { month in
+                Text(String(format: "%02d", month))
+                    .foregroundColor(.white)
+                    .tag(month)
+            }
+        }
+        .pickerStyle(WheelPickerStyle())
+        .frame(width: 80)
+        .clipped()
+        .background(Color.black)
+        .cornerRadius(10)
+    }
+
+    private var yearPicker: some View {
+        Picker("Year", selection: yearBinding) {
+            ForEach(1800...2300, id: \.self) { year in
+                Text(String(year))
+                    .foregroundColor(.white)
+                    .tag(year)
+            }
+        }
+        .pickerStyle(WheelPickerStyle())
+        .frame(width: 100)
+        .clipped()
+        .background(Color.black)
+        .cornerRadius(10)
+    }
+
+    private func distanceFromToday() -> String {
+        let calendar = ContentView.calendar
+        guard let date = selectedDate else { return "" }
+        let today = calendar.startOfDay(for: Date())
+        let days = calendar.dateComponents([.day], from: today, to: date).day ?? 0
+        switch days {
+        case 0: return "Today"
+        case 1: return "Tomorrow"
+        case -1: return "Yesterday"
+        default:
+            let (start, end) = days > 0 ? (today, date) : (date, today)
+            let distance = ContentView.distanceFormatter.string(from: start, to: end) ?? "\(abs(days)) days"
+            return days > 0 ? "in \(distance)" : "\(distance) ago"
+        }
+    }
+
+    // Jump all three pickers back to today's date
+    private func goToToday() {
+        let today = ContentView.calendar.dateComponents([.year, .month, .day], from: Date())
+        selectedYear = today.year ?? selectedYear
+        selectedMonth = today.month ?? selectedMonth
+        selectedDay = today.day ?? selectedDay
     }
 
     // Calculate the number of days in a given month and year
-    func daysInMonth(year: Int, month: Int) -> Int {
+    private func daysInMonth(year: Int, month: Int) -> Int {
         let dateComponents = DateComponents(year: year, month: month)
-        let calendar = Calendar.current
+        let calendar = ContentView.calendar
         if let date = calendar.date(from: dateComponents), let range = calendar.range(of: .day, in: .month, for: date) {
             return range.count
         }
-        return 30
+        return 30 // Default to 30 if date calculation fails
     }
 
-    // Get the formatted date string including the day of the week
-    func getFormattedDate(year: Int, month: Int, day: Int) -> String {
-        let dateComponents = DateComponents(year: year, month: month, day: day)
-        let calendar = Calendar.current
-        if let date = calendar.date(from: dateComponents) {
-            let dateFormatter = DateFormatter()
-            dateFormatter.dateFormat = "dd-MM-yyyy EEEE"
-            return dateFormatter.string(from: date)
-        }
-        return "Invalid date"
+    // Formats the selected date in the order chosen in Settings
+    private func formattedDate() -> String {
+        guard let date = selectedDate else { return "Invalid date" }
+        let formatter = monthFirst ? ContentView.monthFirstFormatter : ContentView.dayFirstFormatter
+        return formatter.string(from: date)
     }
 }
 
@@ -144,597 +288,101 @@ struct ContentView_Previews: PreviewProvider {
     }
 }
 
-// App entry point
-struct WhatDayApp: App {
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-        }
+// MARK: - Settings
+
+// Lets the user change the look and read about the app
+struct SettingsView: View {
+    var onClose: () -> Void
+
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.blue.rawValue
+    @AppStorage(SettingsKey.monthFirst) private var monthFirst = false
+
+    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .blue }
+
+    private var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "–"
+        let build = info?["CFBundleVersion"] as? String ?? "–"
+        return version == build ? version : "\(version) (\(build))"
     }
-}
-
-// MARK: - Explain View
-
-// View showing information about ads and the app functionality
-struct ShowExplainView: View {
-    var onConfirm: () -> Void
 
     var body: some View {
-        ScrollView {
-            VStack {
-                // Section header
-                HStack {
-                    Text("Ads & App Functionality")
-                        .font(.title3.bold())
-                    Spacer()
-                }
-                Divider().background(Color.gray)
-
-                // Ads section
-                VStack {
-                    // Ads header
-                    HStack {
-                        Text("Ads")
-                            .font(.largeTitle.bold())
-                        Spacer()
-                    }
-                    // Ad image with link
-//                    ZStack {
-//                        Image("threedollar")
-//                            .resizable()
-//                            .aspectRatio(contentMode: .fill)
-//                            .cornerRadius(25)
-//                            .clipped()
-//                            .onTapGesture {
-//                                if let url = URL(string: "https://b33.biz/three-dollar/") {
-//                                    UIApplication.shared.open(url)
-//                                }
-//                            }
-//                    }
-                    
-                    // App Cards for ads
-                    VStack {
-                        
-                        Divider().background(Color.gray)
-                        AppCardView(imageName: "sos", appName: "SOS Light", appDescription: "SOS Light is designed to maximize the chances of getting help in emergency situations", appURL: "https://apps.apple.com/app/s0s-light/id6504213303")
-                        Divider().background(Color.gray)
-                        
-                        Divider().background(Color.gray)
-                        AppCardView(imageName: "takemedication", appName: "Take Medication", appDescription: "Just press any of the 24 buttons, each representing an hour of the day, and you'll get timely reminders to take your medication. It's easy, quick, and ensures you never miss a dose!", appURL: "https://apps.apple.com/id/app/take-medication/id6736924598")
-                        Divider().background(Color.gray)
-
-                        AppCardView(imageName: "timetell", appName: "TimeTell", appDescription: "Announce the time every 30 seconds, no more guessing and checking your watch, for time-sensitive tasks.", appURL: "https://apps.apple.com/id/app/loopspeak/id6473384030")
-                        Divider().background(Color.gray)
-
-                        AppCardView(imageName: "SingLoop", appName: "Sing LOOP", appDescription: "Record your voice effortlessly, and play it back in a loop.", appURL: "https://apps.apple.com/id/app/sing-l00p/id6480459464")
-                        Divider().background(Color.gray)
-
-                        AppCardView(imageName: "loopspeak", appName: "LOOPSpeak", appDescription: "Type or paste your text, play in loop, and enjoy hands-free narration.", appURL: "https://apps.apple.com/id/app/loopspeak/id6473384030")
-                        Divider().background(Color.gray)
-
-                        AppCardView(imageName: "insomnia", appName: "Insomnia Sheep", appDescription: "Design to ease your mind and help you relax leading up to sleep.", appURL: "https://apps.apple.com/id/app/insomnia-sheep/id6479727431")
-                        Divider().background(Color.gray)
-
-                        AppCardView(imageName: "dryeye", appName: "Dry Eye Read", appDescription: "The go-to solution for a comfortable reading experience, by adjusting font size and color to suit your reading experience.", appURL: "https://apps.apple.com/id/app/dry-eye-read/id6474282023")
-                        Divider().background(Color.gray)
-
-                        AppCardView(imageName: "iprogram", appName: "iProgramMe", appDescription: "Custom affirmations, schedule notifications, stay inspired daily.", appURL: "https://apps.apple.com/id/app/iprogramme/id6470770935")
-                        Divider().background(Color.gray)
-
-                        AppCardView(imageName: "temptation", appName: "TemptationTrack", appDescription: "One button to track milestones, monitor progress, stay motivated.", appURL: "https://apps.apple.com/id/app/temptationtrack/id6471236988")
-                        Divider().background(Color.gray)
-                    }
-                    Spacer()
-                }
-                .padding()
-                .cornerRadius(15.0)
-
-                // App functionality section
-                HStack {
-                    Text("App Functionality")
-                        .font(.title.bold())
-                    Spacer()
-                }
-
-                Text("""
-                • Users can scroll to choose a date.
-                • The app displays the corresponding day of the week for the selected date.
-                • It can show results for dates ranging from the year 1800 to 2300.
-                """)
-                .font(.title3)
-                .multilineTextAlignment(.leading)
-                .padding()
-
-                Spacer()
-
-                HStack {
-                    Text("What Day?? is developed by Three Dollar.")
-                        .font(.title3.bold())
-                    Spacer()
-                }
-
-                // Close button
-                Button("Close") {
-                    onConfirm()
-                }
-                .frame(maxWidth: .infinity)
-                .padding()
-                .background(Color.blue)
-                .foregroundColor(.white)
-                .font(.title3.bold())
-                .cornerRadius(10)
-                .padding()
-                .shadow(color: Color.white.opacity(12), radius: 3, x: 3, y: 3)
-            }
-            .padding()
-            .cornerRadius(15.0)
-        }
-    }
-}
-
-// MARK: - App Card View
-
-// View displaying individual app cards
-struct AppCardView: View {
-    var imageName: String
-    var appName: String
-    var appDescription: String
-    var appURL: String
-
-    var body: some View {
-        HStack {
-            Image(imageName)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 60, height: 60)
-                .cornerRadius(7)
-
-            VStack(alignment: .leading) {
-                Text(appName)
-                    .font(.title3)
-                Text(appDescription)
-                    .font(.caption)
-            }
-            .frame(alignment: .leading)
-
-            Spacer()
-
-            // Try button
-            Button(action: {
-                if let url = URL(string: appURL) {
-                    UIApplication.shared.open(url)
-                }
-            }) {
-                Text("Try")
-                    .font(.headline)
-                    .padding()
-                    .foregroundColor(.white)
-                    .background(Color.blue)
-                    .cornerRadius(10)
-            }
-        }
-    }
-}
-
-
-/*
-//sudah great tapi mau ada improvement
-import SwiftUI
-
-struct ContentView: View {
-    @State private var selectedYear = Calendar.current.component(.year, from: Date())
-    @State private var selectedMonth = Calendar.current.component(.month, from: Date())
-    @State private var selectedDay = Calendar.current.component(.day, from: Date())
-    @State private var showExplain = false
-    
-    var body: some View {
-        ZStack {
-            //bg color
-            Color(UIColor(red: 54/255, green: 57/255, blue: 63/255, alpha: 1))
-                            .ignoresSafeArea()
-            
-            VStack {
-                HStack {
-                    Spacer()
-                    Button(action: {
-                             showExplain = true
-                         }) {
-                             Image(systemName: "questionmark.circle.fill")
-                                 .font(.system(size: 30))
-                                 .foregroundColor(Color(.white))
-                                 .padding()
-                                 .shadow(color: Color.black.opacity(0.6), radius: 5, x: 0, y: 2)
-                     }
-                }
-                Spacer()
-                HStack {
-                    Text("What Day?")
-                        .font(.system(size: 33))
-                        .fontWeight(.bold)
-                        .foregroundColor(.white)
-//                    Spacer()
-                }
-                .padding()
-                
-                
-                HStack {
-                    Picker("Day", selection: $selectedDay) {
-                        ForEach(1...daysInMonth(year: selectedYear, month: selectedMonth), id: \.self) { day in
-                            Text(String(format: "%02d", day))
-                                .foregroundColor(.white)
-                                .tag(day)
-                        }
-                    }
-                    .pickerStyle(WheelPickerStyle())
-                    .frame(width: 60)
-                    .background(Color.black)
-                    .cornerRadius(10)
-                    
-                    Picker("Month", selection: $selectedMonth) {
-                        ForEach(1...12, id: \.self) { month in
-                            Text(String(format: "%02d", month))
-                                .foregroundColor(.white)
-                                .tag(month)
-                        }
-                    }
-                    .pickerStyle(WheelPickerStyle())
-                    .frame(width: 80)
-                    .background(Color.black)
-                    .cornerRadius(10)
-                    
-                    Picker("Year", selection: $selectedYear) {
-                        ForEach(1800...2300, id: \.self) { year in
-                            Text(yearFormatted(year: year))
-//                                .font(.footnote)
-                                .foregroundColor(.white)
-                                .tag(year)
-                        }
-                    }
-                    .pickerStyle(WheelPickerStyle())
-                    .frame(width: 100)
-                    .background(Color.black)
-                
-                    .cornerRadius(10)
-                }
-                .padding()
-                
-                Text(getFormattedDate(year: selectedYear, month: selectedMonth, day: selectedDay))
-                    .font(.title.bold())
-                    .foregroundColor(.white)
-                    .padding()
-                
-                Spacer()
-            }
-            .sheet(isPresented: $showExplain) {
-                ShowExplainView(onConfirm: {
-                    showExplain = false
-                })
-            }
-            .padding()
-            .background(Color(UIColor(red: 54/255, green: 57/255, blue: 63/255, alpha: 1)))
-        .edgesIgnoringSafeArea(.all)
-        }
-        
-    }
-    
-    func yearFormatted(year: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .none
-        return formatter.string(from: NSNumber(value: year)) ?? "\(year)"
-    }
-    
-    func daysInMonth(year: Int, month: Int) -> Int {
-        let dateComponents = DateComponents(year: year, month: month)
-        let calendar = Calendar.current
-        if let date = calendar.date(from: dateComponents), let range = calendar.range(of: .day, in: .month, for: date) {
-            return range.count
-        }
-        return 30
-    }
-    
-    func getFormattedDate(year: Int, month: Int, day: Int) -> String {
-        let dateComponents = DateComponents(year: year, month: month, day: day)
-        let calendar = Calendar.current
-        if let date = calendar.date(from: dateComponents) {
-            let dateFormatter = DateFormatter()
-            dateFormatter.dateFormat = "dd-MM-yyyy EEEE"
-            return dateFormatter.string(from: date)
-        }
-        return "Invalid date"
-    }
-}
-
-struct ContentView_Previews: PreviewProvider {
-    static var previews: some View {
-        ContentView()
-    }
-}
-
-struct WhatDayApp: App {
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-        }
-    }
-}
-
-// MARK: - Explain View
-struct ShowExplainView: View {
-    var onConfirm: () -> Void
-
-    var body: some View {
-        ScrollView {
-            VStack {
-               HStack{
-                   Text("Ads & App Functionality")
-                       .font(.title3.bold())
-                   Spacer()
-               }
-                Divider().background(Color.gray)
-              
-                //ads
-                VStack {
-                    HStack {
-                        Text("Ads")
-                            .font(.largeTitle.bold())
-                        Spacer()
-                    }
-                    ZStack {
-                        Image("threedollar")
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .cornerRadius(25)
-                            .clipped()
-                            .onTapGesture {
-                                if let url = URL(string: "https://b33.biz/three-dollar/") {
-                                    UIApplication.shared.open(url)
+        NavigationView {
+            List {
+                Section(header: Text("Theme")) {
+                    ForEach(AppTheme.allCases) { option in
+                        Button(action: { themeRaw = option.rawValue }) {
+                            HStack {
+                                Circle()
+                                    .fill(option.color)
+                                    .frame(width: 22, height: 22)
+                                Text(option.name)
+                                    .foregroundColor(.primary)
+                                Spacer()
+                                if option == theme {
+                                    Image(systemName: "checkmark")
+                                        .foregroundColor(option.color)
                                 }
                             }
+                        }
                     }
-                    // App Cards
-                    VStack {
-                        Divider().background(Color.gray)
-                        AppCardView(imageName: "bodycam", appName: "BODYCam", appDescription: "Record videos effortlessly and discreetly.", appURL: "https://apps.apple.com/id/app/b0dycam/id6496689003")
-                        Divider().background(Color.gray)
-                        // Add more AppCardViews here if needed
-                        // App Data
-                     
-                        
-                        AppCardView(imageName: "timetell", appName: "TimeTell", appDescription: "Announce the time every 30 seconds, no more guessing and checking your watch, for time-sensitive tasks.", appURL: "https://apps.apple.com/id/app/loopspeak/id6473384030")
-                        Divider().background(Color.gray)
-                        
-                        AppCardView(imageName: "SingLoop", appName: "Sing LOOP", appDescription: "Record your voice effortlessly, and play it back in a loop.", appURL: "https://apps.apple.com/id/app/sing-l00p/id6480459464")
-                        Divider().background(Color.gray)
-                        
-                        AppCardView(imageName: "loopspeak", appName: "LOOPSpeak", appDescription: "Type or paste your text, play in loop, and enjoy hands-free narration.", appURL: "https://apps.apple.com/id/app/loopspeak/id6473384030")
-                        Divider().background(Color.gray)
-                        
-                        AppCardView(imageName: "insomnia", appName: "Insomnia Sheep", appDescription: "Design to ease your mind and help you relax leading up to sleep.", appURL: "https://apps.apple.com/id/app/insomnia-sheep/id6479727431")
-                        Divider().background(Color.gray)
-                        
-                        AppCardView(imageName: "dryeye", appName: "Dry Eye Read", appDescription: "The go-to solution for a comfortable reading experience, by adjusting font size and color to suit your reading experience.", appURL: "https://apps.apple.com/id/app/dry-eye-read/id6474282023")
-                        Divider().background(Color.gray)
-                        
-                        AppCardView(imageName: "iprogram", appName: "iProgramMe", appDescription: "Custom affirmations, schedule notifications, stay inspired daily.", appURL: "https://apps.apple.com/id/app/iprogramme/id6470770935")
-                        Divider().background(Color.gray)
-                        
-                        AppCardView(imageName: "temptation", appName: "TemptationTrack", appDescription: "One button to track milestones, monitor progress, stay motivated.", appURL: "https://apps.apple.com/id/app/temptationtrack/id6471236988")
-                        Divider().background(Color.gray)
-                    
-                    }
-                    Spacer()
-
-                   
-                   
-                }
-//                .padding()
-//                .cornerRadius(15.0)
-//                .padding()
-                
-                
-                //ads end
-                
-                
-                HStack{
-                    Text("App Functionality")
-                        .font(.title.bold())
-                    Spacer()
-                }
-               
-               Text("""
-               • Users can scroll to choose a date.
-               • The app displays the corresponding day of the week for the selected date.
-               • It can show results for dates ranging from the year 1800 to 2300.
-               """)
-               .font(.title3)
-               .multilineTextAlignment(.leading)
-               .padding()
-               
-               Spacer()
-                
-                HStack {
-                    Text("What Day?? is developed by Three Dollar.")
-                        .font(.title3.bold())
-                    Spacer()
                 }
 
-               Button("Close") {
-                   // Perform confirmation action
-                   onConfirm()
-               }
-               .font(.title)
-               .padding()
-               .cornerRadius(25.0)
-               .padding()
-           }
-           .padding()
-           .cornerRadius(15.0)
-           .padding()
+                Section(header: Text("Date order")) {
+                    dateOrderRow(title: "Day first", example: "31-12-2026", isMonthFirst: false)
+                    dateOrderRow(title: "Month first", example: "12-31-2026", isMonthFirst: true)
+                }
+
+                Section(header: Text("How to use")) {
+                    Text("Scroll the day, month and year wheels to choose a date. The app shows its day of the week, and how far it is from today.")
+                    Text("Tap Today to jump back to today's date.")
+                }
+
+                Section(header: Text("About")) {
+                    infoRow("Dates", "1800 – 2300")
+                    infoRow("Version", appVersion)
+                    infoRow("Privacy", "No data collected")
+                    infoRow("Made by", "Pieter Yoshua Natanael")
+                }
+            }
+            .listStyle(InsetGroupedListStyle())
+            .navigationTitle("Settings")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", action: onClose)
+                }
+            }
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+        .accentColor(theme.color)
+    }
+
+    private func dateOrderRow(title: String, example: String, isMonthFirst: Bool) -> some View {
+        Button(action: { monthFirst = isMonthFirst }) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .foregroundColor(.primary)
+                    Text(example)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                if monthFirst == isMonthFirst {
+                    Image(systemName: "checkmark")
+                        .foregroundColor(theme.color)
+                }
+            }
         }
     }
-}
 
-// MARK: - App Card View
-struct AppCardView: View {
-    var imageName: String
-    var appName: String
-    var appDescription: String
-    var appURL: String
-    
-    var body: some View {
+    private func infoRow(_ label: String, _ value: String) -> some View {
         HStack {
-            Image(imageName)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 60, height: 60)
-                .cornerRadius(7)
-            
-            VStack(alignment: .leading) {
-                Text(appName)
-                    .font(.title3)
-                Text(appDescription)
-                    .font(.caption)
-            }
-            .frame(alignment: .leading)
-            
+            Text(label)
+                .foregroundColor(.secondary)
             Spacer()
-            Button(action: {
-                if let url = URL(string: appURL) {
-                    UIApplication.shared.open(url)
-                }
-            }) {
-                Text("Try")
-                    .font(.headline)
-                    .padding()
-                    .foregroundColor(.white)
-                    .background(Color.blue)
-                    .cornerRadius(10)
-            }
+            Text(value)
+                .multilineTextAlignment(.trailing)
         }
     }
 }
-
-*/
-
-/*
-
-//dah bagus, namun mau tambah ads
-import SwiftUI
-
-struct ContentView: View {
-    @State private var selectedYear = Calendar.current.component(.year, from: Date())
-    @State private var selectedMonth = Calendar.current.component(.month, from: Date())
-    @State private var selectedDay = Calendar.current.component(.day, from: Date())
-    
-    var body: some View {
-        ZStack {
-            //bg color
-            Color(UIColor(red: 54/255, green: 57/255, blue: 63/255, alpha: 1))
-                            .ignoresSafeArea()
-            
-            VStack {
-                HStack {
-                    Text("What Day?")
-                        .font(.system(size: 44))
-                        .fontWeight(.bold)
-                        .foregroundColor(.white)
-//                    Spacer()
-                }
-                .padding()
-                
-                HStack {
-                    Picker("Day", selection: $selectedDay) {
-                        ForEach(1...daysInMonth(year: selectedYear, month: selectedMonth), id: \.self) { day in
-                            Text(String(format: "%02d", day))
-                                .foregroundColor(.white)
-                                .tag(day)
-                        }
-                    }
-                    .pickerStyle(WheelPickerStyle())
-                    .frame(width: 60)
-                    .background(Color.black)
-                    .cornerRadius(10)
-                    
-                    Picker("Month", selection: $selectedMonth) {
-                        ForEach(1...12, id: \.self) { month in
-                            Text(String(format: "%02d", month))
-                                .foregroundColor(.white)
-                                .tag(month)
-                        }
-                    }
-                    .pickerStyle(WheelPickerStyle())
-                    .frame(width: 80)
-                    .background(Color.black)
-                    .cornerRadius(10)
-                    
-                    Picker("Year", selection: $selectedYear) {
-                        ForEach(1800...2300, id: \.self) { year in
-                            Text(yearFormatted(year: year))
-//                                .font(.footnote)
-                                .foregroundColor(.white)
-                                .tag(year)
-                        }
-                    }
-                    .pickerStyle(WheelPickerStyle())
-                    .frame(width: 100)
-                    .background(Color.black)
-                    .cornerRadius(10)
-                }
-                .padding()
-                
-                Text(getFormattedDate(year: selectedYear, month: selectedMonth, day: selectedDay))
-                    .font(.title.bold())
-                    .foregroundColor(.white)
-                    .padding()
-                
-                
-            }
-            .padding()
-            .background(Color(UIColor(red: 54/255, green: 57/255, blue: 63/255, alpha: 1)))
-        .edgesIgnoringSafeArea(.all)
-        }
-        
-    }
-    
-    func yearFormatted(year: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .none
-        return formatter.string(from: NSNumber(value: year)) ?? "\(year)"
-    }
-    
-    func daysInMonth(year: Int, month: Int) -> Int {
-        let dateComponents = DateComponents(year: year, month: month)
-        let calendar = Calendar.current
-        if let date = calendar.date(from: dateComponents), let range = calendar.range(of: .day, in: .month, for: date) {
-            return range.count
-        }
-        return 30
-    }
-    
-    func getFormattedDate(year: Int, month: Int, day: Int) -> String {
-        let dateComponents = DateComponents(year: year, month: month, day: day)
-        let calendar = Calendar.current
-        if let date = calendar.date(from: dateComponents) {
-            let dateFormatter = DateFormatter()
-            dateFormatter.dateFormat = "dd-MM-yyyy EEEE"
-            return dateFormatter.string(from: date)
-        }
-        return "Invalid date"
-    }
-}
-
-struct ContentView_Previews: PreviewProvider {
-    static var previews: some View {
-        ContentView()
-    }
-}
-
-struct WhatDayApp: App {
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-        }
-    }
-}
-
-*/
