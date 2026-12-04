@@ -1166,6 +1166,8 @@ struct SettingsView: View {
                     infoRow("Dates", "1800 – 2300")
                     infoRow("Version", appVersion)
                     infoRow("Privacy", "No data collected")
+                    webLinkRow("Privacy Policy", "https://gogoodmood.com/apps/en/what-day/privacy/")
+                    webLinkRow("Terms of Use", "https://gogoodmood.com/apps/en/what-day/terms/")
                 }
             }
             .listStyle(InsetGroupedListStyle())
@@ -1178,6 +1180,24 @@ struct SettingsView: View {
         }
         .navigationViewStyle(StackNavigationViewStyle())
         .accentColor(theme.textColor)
+    }
+
+    // Opens a page on the website in Safari
+    @ViewBuilder
+    private func webLinkRow(_ title: String, _ address: String) -> some View {
+        if let url = URL(string: address) {
+            Link(destination: url) {
+                HStack {
+                    Text(title)
+                        .foregroundColor(.primary)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(.secondary)
+                }
+            }
+            .accessibilityHint("Opens in Safari")
+        }
     }
 
     private func dateOrderRow(title: String, example: String, isMonthFirst: Bool) -> some View {
