@@ -781,6 +781,11 @@ enum DayClockText {
     // "10:42"
     static func time(_ date: Date) -> String { timeFormatter.string(from: date) }
 
+    // The clock only shows minutes, so it redraws only when the minute changes
+    static func isNewMinute(_ date: Date, after shown: Date) -> Bool {
+        !DateHelper.calendar.isDate(date, equalTo: shown, toGranularity: .minute)
+    }
+
     // "It's Friday morning. The date is 4 December 2026. The time is 10:42."
     static func spoken(_ now: Date, monthFirst: Bool, includeTime: Bool) -> String {
         let part = PartOfDay(now).name.lowercased()
@@ -876,13 +881,17 @@ struct DayClockView: View {
     @AppStorage(SettingsKey.clockSpeakOnTap) private var speakOnTap = true
     @AppStorage(SettingsKey.clockDimAtNight) private var dimAtNight = true
     @AppStorage(SettingsKey.monthFirst) private var monthFirst = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var now = Date()
     @State private var isHolding = false
+    @State private var brightnessBeforeNight: CGFloat?
+    @State private var isBatteryLow = false
 
-    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    private let timer = Timer.publish(every: 1, tolerance: 0.5, on: .main, in: .common).autoconnect()
     private let holdTime = 1.5
 
     private var style: DayClockStyle { DayClockStyle(rawValue: styleRaw) ?? .whiteOnBlack }
+    private var isNightDimmed: Bool { dimAtNight && PartOfDay(now) == .night }
 
     var body: some View {
         DayClockFace(now: now, style: style, showTime: showTime, dimAtNight: dimAtNight, monthFirst: monthFirst)
@@ -894,15 +903,68 @@ struct DayClockView: View {
             .accessibilityAddTraits(speakOnTap ? .isButton : [])
             .accessibilityHint(speakOnTap ? "Reads the day and date aloud" : "")
             .overlay(closeButton, alignment: .topTrailing)
+            .overlay(batteryNote, alignment: .bottom)
             .statusBar(hidden: true)
-            .onReceive(timer) { now = $0 }
+            .onReceive(timer) { date in
+                if DayClockText.isNewMinute(date, after: now) { now = date }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
+                updateBattery()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
+                updateBattery()
+            }
+            .onChange(of: isNightDimmed) { _ in updateBrightness() }
+            .onChange(of: scenePhase) { _ in updateBrightness() }
             .onAppear {
                 now = Date()
                 UIApplication.shared.isIdleTimerDisabled = true // keep the screen on
+                UIDevice.current.isBatteryMonitoringEnabled = true
+                updateBattery()
+                updateBrightness()
             }
             .onDisappear {
                 UIApplication.shared.isIdleTimerDisabled = false
+                UIDevice.current.isBatteryMonitoringEnabled = false
+                restoreBrightness()
             }
+    }
+
+    // At night the screen itself is turned down, which saves battery on every device,
+    // and put back as it was in the morning, when the clock closes or the app leaves the screen
+    private func updateBrightness() {
+        if isNightDimmed && scenePhase == .active {
+            if brightnessBeforeNight == nil {
+                brightnessBeforeNight = UIScreen.main.brightness
+            }
+            UIScreen.main.brightness = min(brightnessBeforeNight ?? 1, 0.2)
+        } else {
+            restoreBrightness()
+        }
+    }
+
+    private func restoreBrightness() {
+        guard let brightness = brightnessBeforeNight else { return }
+        UIScreen.main.brightness = brightness
+        brightnessBeforeNight = nil
+    }
+
+    // Low means unplugged and under 20%, so a carer can plug it in before the screen goes dark
+    private func updateBattery() {
+        let device = UIDevice.current
+        isBatteryLow = device.batteryState == .unplugged && device.batteryLevel >= 0 && device.batteryLevel < 0.2
+    }
+
+    @ViewBuilder private var batteryNote: some View {
+        if isBatteryLow {
+            Label("Battery low. Please plug in.", systemImage: "battery.25")
+                .font(Font.system(.title3, design: .rounded).weight(.semibold))
+                .foregroundColor(style.background)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .background(Capsule().fill(style.foreground))
+                .padding(.bottom, 24)
+        }
     }
 
     // Closes only after a touch and hold, so a tap by accident doesn't leave the clock
@@ -945,7 +1007,7 @@ struct DayClockTab: View {
     @State private var now = Date()
     @State private var showClock = false
 
-    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    private let timer = Timer.publish(every: 1, tolerance: 0.5, on: .main, in: .common).autoconnect()
 
     private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .blue }
     private var style: DayClockStyle { DayClockStyle(rawValue: styleRaw) ?? .whiteOnBlack }
@@ -972,7 +1034,7 @@ struct DayClockTab: View {
                     .listRowBackground(theme.color)
                 }
 
-                Section(header: Text("Options")) {
+                Section(header: Text("Options"), footer: Text("Dim at night turns the screen down from 9 pm to 5 am, which also saves battery. The brightness goes back to how it was when the Day Clock closes.")) {
                     Toggle("Show the time", isOn: $showTime)
                     Toggle("Speak when tapped", isOn: $speakOnTap)
                     Toggle("Dim at night", isOn: $dimAtNight)
@@ -1001,7 +1063,7 @@ struct DayClockTab: View {
                 }
 
                 Section(header: Text("Tips")) {
-                    Text("Put an iPad or a spare iPhone on a stand and plug it in. The screen stays on while the Day Clock is showing.")
+                    Text("Put an iPad or a spare iPhone on a stand and plug it in. The screen stays on while the Day Clock is showing, and a note appears if the battery runs low.")
                     Text("Tap the clock to hear the day and date read aloud.")
                     Text("To close the Day Clock, touch and hold the X. To stop anyone leaving the app, turn on Guided Access in Settings › Accessibility › Guided Access, then triple-click the side or Home button.")
                 }
@@ -1010,7 +1072,9 @@ struct DayClockTab: View {
             .navigationTitle("Day Clock")
         }
         .navigationViewStyle(StackNavigationViewStyle())
-        .onReceive(timer) { now = $0 }
+        .onReceive(timer) { date in
+            if DayClockText.isNewMinute(date, after: now) { now = date }
+        }
         .fullScreenCover(isPresented: $showClock) {
             DayClockView(onClose: { showClock = false })
         }
