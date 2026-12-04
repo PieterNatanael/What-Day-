@@ -884,11 +884,14 @@ struct DayClockView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var now = Date()
     @State private var isHolding = false
+    @State private var showsClose = false
+    @State private var closeHideToken = UUID()
     @State private var brightnessBeforeNight: CGFloat?
     @State private var isBatteryLow = false
 
     private let timer = Timer.publish(every: 1, tolerance: 0.5, on: .main, in: .common).autoconnect()
     private let holdTime = 1.5
+    private let closeShowTime = 5.0
 
     private var style: DayClockStyle { DayClockStyle(rawValue: styleRaw) ?? .whiteOnBlack }
     private var isNightDimmed: Bool { dimAtNight && PartOfDay(now) == .night }
@@ -897,11 +900,13 @@ struct DayClockView: View {
         DayClockFace(now: now, style: style, showTime: showTime, dimAtNight: dimAtNight, monthFirst: monthFirst)
             .contentShape(Rectangle())
             .onTapGesture {
+                revealClose()
                 guard speakOnTap else { return }
                 DayClockSpeaker.shared.say(DayClockText.spoken(Date(), monthFirst: monthFirst, includeTime: showTime))
             }
             .accessibilityAddTraits(speakOnTap ? .isButton : [])
             .accessibilityHint(speakOnTap ? "Reads the day and date aloud" : "")
+            .accessibilityAction(named: Text("Close Day Clock")) { onClose() }
             .overlay(closeButton, alignment: .topTrailing)
             .overlay(batteryNote, alignment: .bottom)
             .statusBar(hidden: true)
@@ -918,6 +923,7 @@ struct DayClockView: View {
             .onChange(of: scenePhase) { _ in updateBrightness() }
             .onAppear {
                 now = Date()
+                revealClose() // shown for a moment at the start, so whoever opens it sees how to close it
                 UIApplication.shared.isIdleTimerDisabled = true // keep the screen on
                 UIDevice.current.isBatteryMonitoringEnabled = true
                 updateBattery()
@@ -967,9 +973,25 @@ struct DayClockView: View {
         }
     }
 
+    // The close button stays hidden for a clean screen. A tap shows it for a few seconds.
+    private func revealClose() {
+        withAnimation(.easeOut(duration: 0.2)) { showsClose = true }
+        scheduleHideClose()
+    }
+
+    private func scheduleHideClose() {
+        let token = UUID()
+        closeHideToken = token
+        DispatchQueue.main.asyncAfter(deadline: .now() + closeShowTime) {
+            // A newer tap or a hold in progress keeps it showing
+            guard closeHideToken == token, !isHolding else { return }
+            withAnimation(.easeOut(duration: 0.5)) { showsClose = false }
+        }
+    }
+
     // Closes only after a touch and hold, so a tap by accident doesn't leave the clock
     private var closeButton: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 6) {
             ZStack {
                 Circle()
                     .fill(style.foreground.opacity(0.12))
@@ -981,14 +1003,20 @@ struct DayClockView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 20, weight: .bold))
             }
-            .frame(width: 52, height: 52)
-            Text("Hold to close")
-                .font(.caption2)
+            .frame(width: 60, height: 60)
+            Text("Touch and hold to close")
+                .font(Font.subheadline.weight(.medium))
         }
-        .foregroundColor(style.foreground.opacity(0.55))
+        .foregroundColor(style.foreground.opacity(0.8))
         .padding()
         .contentShape(Rectangle())
-        .onLongPressGesture(minimumDuration: holdTime, pressing: { isHolding = $0 }, perform: onClose)
+        .onLongPressGesture(minimumDuration: holdTime, pressing: { pressing in
+            isHolding = pressing
+            if !pressing { scheduleHideClose() }
+        }, perform: onClose)
+        .opacity(showsClose ? 1 : 0)
+        .allowsHitTesting(showsClose) // while hidden, a tap there reaches the clock and shows it
+        .accessibilityHidden(!showsClose) // VoiceOver users close it with the clock's Close action
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Close Day Clock")
         .accessibilityAddTraits(.isButton)
@@ -1015,7 +1043,7 @@ struct DayClockTab: View {
     var body: some View {
         NavigationView {
             List {
-                Section(footer: Text("Shows the day, the part of the day and the date in large, clear letters. Helpful for anyone who loses track of the days, such as people living with dementia or memory loss, or recovering from an illness.")) {
+                Section(footer: Text("Shows the day, the part of the day and the date in large, clear letters. Helpful for anyone who loses track of the days, such as people living with dementia or memory loss, or recovering from an illness. To close it, tap the screen, then touch and hold the X.")) {
                     DayClockFace(now: now, style: style, showTime: showTime, dimAtNight: dimAtNight, monthFirst: monthFirst)
                         .frame(height: 230)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -1065,7 +1093,7 @@ struct DayClockTab: View {
                 Section(header: Text("Tips")) {
                     Text("Put an iPad or a spare iPhone on a stand and plug it in. The screen stays on while the Day Clock is showing, and a note appears if the battery runs low.")
                     Text("Tap the clock to hear the day and date read aloud.")
-                    Text("To close the Day Clock, touch and hold the X. To stop anyone leaving the app, turn on Guided Access in Settings › Accessibility › Guided Access, then triple-click the side or Home button.")
+                    Text("To close the Day Clock, tap the screen to show the X, then touch and hold it. To stop anyone leaving the app, turn on Guided Access in Settings › Accessibility › Guided Access, then triple-click the side or Home button.")
                 }
             }
             .listStyle(InsetGroupedListStyle())
@@ -1131,7 +1159,7 @@ struct SettingsView: View {
                     Text("Tap Today to jump back to today's date.")
                     Text("Date maths adds days to a date, or counts the days between two dates.")
                     Text("Saved keeps dates like a flight or a birthday and shows how many days are left. Tap a saved date to open it.")
-                    Text("Day Clock shows the day, the part of the day and the date in large letters, and keeps the screen on. Touch and hold the X to close it.")
+                    Text("Day Clock shows the day, the part of the day and the date in large letters, and keeps the screen on. To close it, tap the screen, then touch and hold the X.")
                 }
 
                 Section(header: Text("About")) {
