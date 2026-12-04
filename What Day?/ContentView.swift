@@ -342,7 +342,6 @@ struct SettingsView: View {
                     infoRow("Dates", "1800 – 2300")
                     infoRow("Version", appVersion)
                     infoRow("Privacy", "No data collected")
-                    infoRow("Made by", "Pieter Yoshua Natanael")
                 }
             }
             .listStyle(InsetGroupedListStyle())
