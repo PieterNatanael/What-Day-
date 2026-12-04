@@ -834,6 +834,7 @@ struct DayClockFace: View {
     var showTime: Bool
     var dimAtNight: Bool
     var monthFirst: Bool
+    var topSpace: CGFloat = 0 // kept clear at the top for the close button
 
     private var isDimmed: Bool { dimAtNight && PartOfDay(now) == .night }
 
@@ -850,8 +851,9 @@ struct DayClockFace: View {
 
     private func content(size: CGSize) -> some View {
         let part = PartOfDay(now)
+        let height = max(0, size.height - topSpace)
         // The weekday is the largest line; the rest are sized from it
-        let big = max(16, min(size.width / 4.6, size.height / (showTime ? 4.6 : 3.8)))
+        let big = max(16, min(size.width / 4.6, height / (showTime ? 4.6 : 3.8)))
         return VStack(spacing: big * 0.1) {
             Text("It's")
                 .font(.system(size: big * 0.32, weight: .medium, design: .rounded))
@@ -871,7 +873,8 @@ struct DayClockFace: View {
         .lineLimit(1)
         .minimumScaleFactor(0.3)
         .padding(.horizontal, big * 0.2)
-        .frame(width: size.width, height: size.height)
+        .frame(width: size.width, height: height)
+        .padding(.top, topSpace)
     }
 }
 
@@ -885,6 +888,7 @@ struct DayClockView: View {
     @AppStorage(SettingsKey.clockDimAtNight) private var dimAtNight = true
     @AppStorage(SettingsKey.monthFirst) private var monthFirst = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var now = Date()
     @State private var isHolding = false
     @State private var showsClose = false
@@ -898,9 +902,12 @@ struct DayClockView: View {
 
     private var style: DayClockStyle { DayClockStyle(rawValue: styleRaw) ?? .whiteOnBlack }
     private var isNightDimmed: Bool { dimAtNight && PartOfDay(now) == .night }
+    // A phone held sideways: little height, so the close button lies flat
+    private var isShort: Bool { verticalSizeClass == .compact }
 
     var body: some View {
-        DayClockFace(now: now, style: style, showTime: showTime, dimAtNight: dimAtNight, monthFirst: monthFirst)
+        DayClockFace(now: now, style: style, showTime: showTime, dimAtNight: dimAtNight, monthFirst: monthFirst,
+                     topSpace: isShort ? 60 : 124)
             .contentShape(Rectangle())
             .onTapGesture {
                 revealClose()
@@ -910,7 +917,7 @@ struct DayClockView: View {
             .accessibilityAddTraits(speakOnTap ? .isButton : [])
             .accessibilityHint(speakOnTap ? "Reads the day and date aloud" : "")
             .accessibilityAction(named: Text("Close Day Clock")) { onClose() }
-            .overlay(closeButton, alignment: .topTrailing)
+            .overlay(closeButton, alignment: .top)
             .overlay(batteryNote, alignment: .bottom)
             .statusBar(hidden: true)
             .onReceive(timer) { date in
@@ -994,24 +1001,25 @@ struct DayClockView: View {
 
     // Closes only after a touch and hold, so a tap by accident doesn't leave the clock
     private var closeButton: some View {
-        VStack(spacing: 6) {
-            ZStack {
-                Circle()
-                    .fill(style.foreground.opacity(0.12))
-                Circle()
-                    .trim(from: 0, to: isHolding ? 1 : 0)
-                    .stroke(style.foreground, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(isHolding ? .linear(duration: holdTime) : .easeOut(duration: 0.2), value: isHolding)
-                Image(systemName: "xmark")
-                    .font(.system(size: 20, weight: .bold))
+        Group {
+            if isShort {
+                HStack(spacing: 10) {
+                    closeRing.frame(width: 44, height: 44)
+                    closeLabel
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+            } else {
+                VStack(spacing: 6) {
+                    closeRing.frame(width: 60, height: 60)
+                    closeLabel
+                }
+                .padding(.horizontal)
+                .padding(.top, 28) // clear of the iPad's multitasking dots at the top centre
+                .padding(.bottom, 16)
             }
-            .frame(width: 60, height: 60)
-            Text("Touch and hold to close")
-                .font(Font.subheadline.weight(.medium))
         }
         .foregroundColor(style.foreground.opacity(0.8))
-        .padding()
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: holdTime, pressing: { pressing in
             isHolding = pressing
@@ -1024,6 +1032,26 @@ struct DayClockView: View {
         .accessibilityLabel("Close Day Clock")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onClose() }
+    }
+
+    // The X, with a ring that fills while it is held
+    private var closeRing: some View {
+        ZStack {
+            Circle()
+                .fill(style.foreground.opacity(0.12))
+            Circle()
+                .trim(from: 0, to: isHolding ? 1 : 0)
+                .stroke(style.foreground, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(isHolding ? .linear(duration: holdTime) : .easeOut(duration: 0.2), value: isHolding)
+            Image(systemName: "xmark")
+                .font(.system(size: 20, weight: .bold))
+        }
+    }
+
+    private var closeLabel: some View {
+        Text("Touch and hold to close")
+            .font(Font.subheadline.weight(.medium))
     }
 }
 
