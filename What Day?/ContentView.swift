@@ -14,6 +14,9 @@ import SwiftUI
 enum AppTheme: String, CaseIterable, Identifiable {
     case blue, sunset, forest, lavender, graphite
 
+    // The theme people see until they pick one in Settings
+    static let standard: AppTheme = .graphite
+
     var id: String { rawValue }
 
     var name: String {
@@ -310,12 +313,12 @@ enum AppColors {
 struct ContentView: View {
     private enum Tab { case day, maths, saved, clock }
 
-    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.blue.rawValue
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.standard.rawValue
 
     @State private var tab = Tab.day
     @State private var selected = DayMonthYear.today
 
-    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .blue }
+    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .standard }
 
     var body: some View {
         TabView(selection: $tab) {
@@ -352,11 +355,11 @@ struct ContentView_Previews: PreviewProvider {
 struct DayFinderTab: View {
     @Binding var selected: DayMonthYear
 
-    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.blue.rawValue
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.standard.rawValue
     @AppStorage(SettingsKey.monthFirst) private var monthFirst = false
     @State private var showSettings = false
 
-    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .blue }
+    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .standard }
     private var isShowingToday: Bool { selected == .today }
 
     var body: some View {
@@ -446,7 +449,7 @@ struct DateMathsTab: View {
         var id: String { rawValue }
     }
 
-    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.blue.rawValue
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.standard.rawValue
     @AppStorage(SettingsKey.monthFirst) private var monthFirst = false
 
     @State private var mode = Mode.add
@@ -455,7 +458,7 @@ struct DateMathsTab: View {
     @State private var subtract = false
     @State private var end = DayMonthYear(Date().addingTimeInterval(7 * 24 * 60 * 60))
 
-    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .blue }
+    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .standard }
 
     var body: some View {
         ZStack {
@@ -575,11 +578,11 @@ struct SavedDatesTab: View {
     var onOpen: (DayMonthYear) -> Void
 
     @AppStorage(SettingsKey.savedDates) private var savedJSON = ""
-    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.blue.rawValue
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.standard.rawValue
     @AppStorage(SettingsKey.monthFirst) private var monthFirst = false
     @State private var showAdd = false
 
-    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .blue }
+    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .standard }
     private var items: [SavedDate] { SavedDatesStore.decode(savedJSON) }
     private var sortedItems: [SavedDate] { SavedDatesStore.sorted(items) }
 
@@ -645,7 +648,7 @@ struct AddSavedDateView: View {
     var onSave: (SavedDate) -> Void
     var onCancel: () -> Void
 
-    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.blue.rawValue
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.standard.rawValue
     @AppStorage(SettingsKey.monthFirst) private var monthFirst = false
     @State private var name = ""
     @State private var date: DayMonthYear
@@ -656,7 +659,7 @@ struct AddSavedDateView: View {
         _date = State(initialValue: initialDate)
     }
 
-    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .blue }
+    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .standard }
 
     var body: some View {
         NavigationView {
@@ -1031,13 +1034,13 @@ struct DayClockTab: View {
     @AppStorage(SettingsKey.clockSpeakOnTap) private var speakOnTap = true
     @AppStorage(SettingsKey.clockDimAtNight) private var dimAtNight = true
     @AppStorage(SettingsKey.monthFirst) private var monthFirst = false
-    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.blue.rawValue
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.standard.rawValue
     @State private var now = Date()
     @State private var showClock = false
 
     private let timer = Timer.publish(every: 1, tolerance: 0.5, on: .main, in: .common).autoconnect()
 
-    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .blue }
+    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .standard }
     private var style: DayClockStyle { DayClockStyle(rawValue: styleRaw) ?? .whiteOnBlack }
 
     var body: some View {
@@ -1115,10 +1118,10 @@ struct DayClockTab: View {
 struct SettingsView: View {
     var onClose: () -> Void
 
-    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.blue.rawValue
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.standard.rawValue
     @AppStorage(SettingsKey.monthFirst) private var monthFirst = false
 
-    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .blue }
+    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .standard }
 
     private var appVersion: String {
         let info = Bundle.main.infoDictionary
