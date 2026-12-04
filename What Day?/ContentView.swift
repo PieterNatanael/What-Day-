@@ -5,6 +5,7 @@
 //  Created by Pieter Yoshua Natanael on 14/05/24.
 //
 
+import AVFoundation
 import SwiftUI
 
 // MARK: - Look settings
@@ -44,6 +45,10 @@ enum SettingsKey {
     static let theme = "theme"
     static let monthFirst = "monthFirst"
     static let savedDates = "savedDates"
+    static let clockStyle = "clockStyle"
+    static let clockShowTime = "clockShowTime"
+    static let clockSpeakOnTap = "clockSpeakOnTap"
+    static let clockDimAtNight = "clockDimAtNight"
 }
 
 // MARK: - Dates
@@ -301,9 +306,9 @@ enum AppColors {
     static let background = Color(UIColor(red: 54/255, green: 57/255, blue: 63/255, alpha: 1))
 }
 
-// Three tabs: the day finder, date maths and saved dates
+// Four tabs: the day finder, date maths, saved dates and the Day Clock
 struct ContentView: View {
-    private enum Tab { case day, maths, saved }
+    private enum Tab { case day, maths, saved, clock }
 
     @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.blue.rawValue
 
@@ -326,6 +331,9 @@ struct ContentView: View {
             })
             .tabItem { Label("Saved", systemImage: "bookmark") }
             .tag(Tab.saved)
+            DayClockTab()
+                .tabItem { Label("Day Clock", systemImage: "sun.max") }
+                .tag(Tab.clock)
         }
         .accentColor(theme.textColor) // graphite uses white so the selected tab stands out
         .preferredColorScheme(.dark) // the app is designed dark, so tab bar and lists match
@@ -685,6 +693,330 @@ struct AddSavedDateView: View {
     }
 }
 
+// MARK: - Day Clock
+
+// The part of the day, so it's clear whether it's morning or night
+enum PartOfDay {
+    case morning, afternoon, evening, night
+
+    init(_ date: Date) {
+        switch DateHelper.calendar.component(.hour, from: date) {
+        case 5..<12: self = .morning
+        case 12..<17: self = .afternoon
+        case 17..<21: self = .evening
+        default: self = .night
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .morning: return "Morning"
+        case .afternoon: return "Afternoon"
+        case .evening: return "Evening"
+        case .night: return "Night"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .morning: return "sunrise.fill"
+        case .afternoon: return "sun.max.fill"
+        case .evening: return "sunset.fill"
+        case .night: return "moon.stars.fill"
+        }
+    }
+}
+
+// High-contrast colour pairs for the Day Clock
+enum DayClockStyle: String, CaseIterable, Identifiable {
+    case whiteOnBlack, yellowOnBlack, blackOnWhite
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .whiteOnBlack: return "White on black"
+        case .yellowOnBlack: return "Yellow on black"
+        case .blackOnWhite: return "Black on white"
+        }
+    }
+
+    var foreground: Color {
+        switch self {
+        case .whiteOnBlack: return .white
+        case .yellowOnBlack: return Color(red: 1, green: 0.85, blue: 0.1)
+        case .blackOnWhite: return .black
+        }
+    }
+
+    var background: Color { self == .blackOnWhite ? .white : .black }
+}
+
+// The words on the Day Clock, and what it says when tapped
+enum DayClockText {
+    private static func makeFormatter(_ format: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.calendar = DateHelper.calendar
+        formatter.dateFormat = format
+        return formatter
+    }
+    private static let weekdayFormatter = makeFormatter("EEEE")
+    private static let dayFirstDate = makeFormatter("d MMMM yyyy")
+    private static let monthFirstDate = makeFormatter("MMMM d, yyyy")
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short // follows the device's 12 or 24 hour setting
+        return formatter
+    }()
+
+    // "Friday"
+    static func weekday(_ date: Date) -> String { weekdayFormatter.string(from: date) }
+
+    // "4 December 2026" or "December 4, 2026"
+    static func date(_ date: Date, monthFirst: Bool) -> String {
+        (monthFirst ? monthFirstDate : dayFirstDate).string(from: date)
+    }
+
+    // "10:42"
+    static func time(_ date: Date) -> String { timeFormatter.string(from: date) }
+
+    // "It's Friday morning. The date is 4 December 2026. The time is 10:42."
+    static func spoken(_ now: Date, monthFirst: Bool, includeTime: Bool) -> String {
+        let part = PartOfDay(now).name.lowercased()
+        var text = "It's \(weekday(now)) \(part). The date is \(date(now, monthFirst: monthFirst))."
+        if includeTime {
+            text += " The time is \(time(now))."
+        }
+        return text
+    }
+}
+
+// Reads the Day Clock aloud when tapped
+final class DayClockSpeaker: NSObject, AVSpeechSynthesizerDelegate {
+    static let shared = DayClockSpeaker()
+
+    private let synthesizer = AVSpeechSynthesizer()
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    func say(_ text: String) {
+        guard !synthesizer.isSpeaking else { return } // repeated taps don't stack up
+        // Playback so it speaks even with the silent switch on: the person tapped to hear it
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try? session.setActive(true)
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.9 // a little slower, to be easy to follow
+        synthesizer.speak(utterance)
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+// The day, part of the day and date in letters as large as the space allows
+struct DayClockFace: View {
+    var now: Date
+    var style: DayClockStyle
+    var showTime: Bool
+    var dimAtNight: Bool
+    var monthFirst: Bool
+
+    private var isDimmed: Bool { dimAtNight && PartOfDay(now) == .night }
+
+    var body: some View {
+        GeometryReader { geometry in
+            content(size: geometry.size)
+        }
+        .background(style.background.ignoresSafeArea())
+        // At night everything fades, so a bright screen doesn't keep anyone awake
+        .overlay(Color.black.opacity(isDimmed ? 0.45 : 0).ignoresSafeArea().allowsHitTesting(false))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(DayClockText.spoken(now, monthFirst: monthFirst, includeTime: showTime))
+    }
+
+    private func content(size: CGSize) -> some View {
+        let part = PartOfDay(now)
+        // The weekday is the largest line; the rest are sized from it
+        let big = max(16, min(size.width / 4.6, size.height / (showTime ? 4.6 : 3.8)))
+        return VStack(spacing: big * 0.1) {
+            Text("It's")
+                .font(.system(size: big * 0.32, weight: .medium, design: .rounded))
+            Text(DayClockText.weekday(now))
+                .font(.system(size: big, weight: .heavy, design: .rounded))
+            Label(part.name, systemImage: part.symbol)
+                .font(.system(size: big * 0.5, weight: .semibold, design: .rounded))
+            Text(DayClockText.date(now, monthFirst: monthFirst))
+                .font(.system(size: big * 0.34, weight: .medium, design: .rounded))
+            if showTime {
+                Text(DayClockText.time(now))
+                    .font(.system(size: big * 0.42, weight: .semibold, design: .rounded).monospacedDigit())
+                    .padding(.top, big * 0.08)
+            }
+        }
+        .foregroundColor(style.foreground)
+        .lineLimit(1)
+        .minimumScaleFactor(0.3)
+        .padding(.horizontal, big * 0.2)
+        .frame(width: size.width, height: size.height)
+    }
+}
+
+// The Day Clock filling the screen, with the screen kept on
+struct DayClockView: View {
+    var onClose: () -> Void
+
+    @AppStorage(SettingsKey.clockStyle) private var styleRaw = DayClockStyle.whiteOnBlack.rawValue
+    @AppStorage(SettingsKey.clockShowTime) private var showTime = true
+    @AppStorage(SettingsKey.clockSpeakOnTap) private var speakOnTap = true
+    @AppStorage(SettingsKey.clockDimAtNight) private var dimAtNight = true
+    @AppStorage(SettingsKey.monthFirst) private var monthFirst = false
+    @State private var now = Date()
+    @State private var isHolding = false
+
+    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    private let holdTime = 1.5
+
+    private var style: DayClockStyle { DayClockStyle(rawValue: styleRaw) ?? .whiteOnBlack }
+
+    var body: some View {
+        DayClockFace(now: now, style: style, showTime: showTime, dimAtNight: dimAtNight, monthFirst: monthFirst)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard speakOnTap else { return }
+                DayClockSpeaker.shared.say(DayClockText.spoken(Date(), monthFirst: monthFirst, includeTime: showTime))
+            }
+            .accessibilityAddTraits(speakOnTap ? .isButton : [])
+            .accessibilityHint(speakOnTap ? "Reads the day and date aloud" : "")
+            .overlay(closeButton, alignment: .topTrailing)
+            .statusBar(hidden: true)
+            .onReceive(timer) { now = $0 }
+            .onAppear {
+                now = Date()
+                UIApplication.shared.isIdleTimerDisabled = true // keep the screen on
+            }
+            .onDisappear {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
+    }
+
+    // Closes only after a touch and hold, so a tap by accident doesn't leave the clock
+    private var closeButton: some View {
+        VStack(spacing: 4) {
+            ZStack {
+                Circle()
+                    .fill(style.foreground.opacity(0.12))
+                Circle()
+                    .trim(from: 0, to: isHolding ? 1 : 0)
+                    .stroke(style.foreground, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(isHolding ? .linear(duration: holdTime) : .easeOut(duration: 0.2), value: isHolding)
+                Image(systemName: "xmark")
+                    .font(.system(size: 20, weight: .bold))
+            }
+            .frame(width: 52, height: 52)
+            Text("Hold to close")
+                .font(.caption2)
+        }
+        .foregroundColor(style.foreground.opacity(0.55))
+        .padding()
+        .contentShape(Rectangle())
+        .onLongPressGesture(minimumDuration: holdTime, pressing: { isHolding = $0 }, perform: onClose)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Close Day Clock")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onClose() }
+    }
+}
+
+// Options and a preview, with a button to start the Day Clock
+struct DayClockTab: View {
+    @AppStorage(SettingsKey.clockStyle) private var styleRaw = DayClockStyle.whiteOnBlack.rawValue
+    @AppStorage(SettingsKey.clockShowTime) private var showTime = true
+    @AppStorage(SettingsKey.clockSpeakOnTap) private var speakOnTap = true
+    @AppStorage(SettingsKey.clockDimAtNight) private var dimAtNight = true
+    @AppStorage(SettingsKey.monthFirst) private var monthFirst = false
+    @AppStorage(SettingsKey.theme) private var themeRaw = AppTheme.blue.rawValue
+    @State private var now = Date()
+    @State private var showClock = false
+
+    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private var theme: AppTheme { AppTheme(rawValue: themeRaw) ?? .blue }
+    private var style: DayClockStyle { DayClockStyle(rawValue: styleRaw) ?? .whiteOnBlack }
+
+    var body: some View {
+        NavigationView {
+            List {
+                Section(footer: Text("Shows the day, the part of the day and the date in large, clear letters. Helpful for anyone who loses track of the days, such as people living with dementia or memory loss, or recovering from an illness.")) {
+                    DayClockFace(now: now, style: style, showTime: showTime, dimAtNight: dimAtNight, monthFirst: monthFirst)
+                        .frame(height: 230)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .padding(.vertical, 8)
+
+                    Button(action: { showClock = true }) {
+                        HStack {
+                            Spacer()
+                            Label("Start Day Clock", systemImage: "play.fill")
+                                .font(.headline)
+                                .foregroundColor(.white)
+                            Spacer()
+                        }
+                        .padding(.vertical, 6)
+                    }
+                    .listRowBackground(theme.color)
+                }
+
+                Section(header: Text("Options")) {
+                    Toggle("Show the time", isOn: $showTime)
+                    Toggle("Speak when tapped", isOn: $speakOnTap)
+                    Toggle("Dim at night", isOn: $dimAtNight)
+                }
+
+                Section(header: Text("Colours")) {
+                    ForEach(DayClockStyle.allCases) { option in
+                        Button(action: { styleRaw = option.rawValue }) {
+                            HStack {
+                                Text("Aa")
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .foregroundColor(option.foreground)
+                                    .frame(width: 40, height: 28)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(option.background))
+                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.5)))
+                                Text(option.name)
+                                    .foregroundColor(.primary)
+                                Spacer()
+                                if option == style {
+                                    Image(systemName: "checkmark")
+                                        .foregroundColor(theme.textColor)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section(header: Text("Tips")) {
+                    Text("Put an iPad or a spare iPhone on a stand and plug it in. The screen stays on while the Day Clock is showing.")
+                    Text("Tap the clock to hear the day and date read aloud.")
+                    Text("To close the Day Clock, touch and hold the X. To stop anyone leaving the app, turn on Guided Access in Settings › Accessibility › Guided Access, then triple-click the side or Home button.")
+                }
+            }
+            .listStyle(InsetGroupedListStyle())
+            .navigationTitle("Day Clock")
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+        .onReceive(timer) { now = $0 }
+        .fullScreenCover(isPresented: $showClock) {
+            DayClockView(onClose: { showClock = false })
+        }
+    }
+}
+
 // MARK: - Settings
 
 // Lets the user change the look and read about the app
@@ -735,6 +1067,7 @@ struct SettingsView: View {
                     Text("Tap Today to jump back to today's date.")
                     Text("Date maths adds days to a date, or counts the days between two dates.")
                     Text("Saved keeps dates like a flight or a birthday and shows how many days are left. Tap a saved date to open it.")
+                    Text("Day Clock shows the day, the part of the day and the date in large letters, and keeps the screen on. Touch and hold the X to close it.")
                 }
 
                 Section(header: Text("About")) {
